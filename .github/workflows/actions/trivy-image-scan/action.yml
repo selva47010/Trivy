@@ -1,0 +1,45 @@
+name: Trivy Image Scan
+
+description: Scan container images using Trivy and enforce vulnerability thresholds
+
+inputs:
+  image:
+    description: Container image URI
+    required: true
+
+  report-dir:
+    description: Directory where reports are generated
+    required: true
+
+  trivy-image:
+    description: Trivy container image
+    required: true
+
+  critical-threshold:
+    description: Critical vulnerability threshold
+    required: true
+
+  high-threshold:
+    description: High vulnerability threshold
+    required: true
+
+  low-threshold:
+    description: Low vulnerability threshold
+    required: true
+
+runs:
+  using: composite
+
+  steps:
+    - name: Run Trivy Scan
+      shell: bash
+      run: |
+        chmod +x "${{ github.action_path }}/scan.sh"
+
+        "${{ github.action_path }}/scan.sh" \
+          "${{ inputs.image }}" \
+          "${{ inputs.report-dir }}" \
+          "${{ inputs.trivy-image }}" \
+          "${{ inputs.critical-threshold }}" \
+          "${{ inputs.high-threshold }}" \
+          "${{ inputs.low-threshold }}"
