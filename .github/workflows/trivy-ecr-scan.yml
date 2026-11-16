@@ -1,0 +1,131 @@
+name: Trivy ECR Image Scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+
+  ECR_REGISTRY: 222634402470.dkr.ecr.ap-south-1.amazonaws.com
+
+  UI_ECR_REPOSITORY: minespider/ui
+  API_ECR_REPOSITORY: minespider/api
+
+  UI_IMAGE_TAG: v3.43.0
+  API_IMAGE_TAG: v3.43.0
+
+  TRIVY_IMAGE: aquasec/trivy:0.76.1
+
+  CRITICAL_THRESHOLD: "5"
+  HIGH_THRESHOLD: "5"
+  LOW_THRESHOLD: "30"
+
+jobs:
+  trivy-image-scan:
+    name: Scan UI and API Images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Prepare Scan Environment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p reports/UI
+          mkdir -p reports/API
+          mkdir -p templates
+          mkdir -p .trivy-cache
+
+          docker pull "${TRIVY_IMAGE}"
+
+      - name: Download Trivy HTML Template
+        shell: bash
+        run: |
+          curl -sSL \
+            https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/html.tpl \
+            -o templates/html.tpl
+
+      - name: Configure Image URIs
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          UI_IMAGE="${ECR_REGISTRY}/${UI_ECR_REPOSITORY}:${UI_IMAGE_TAG}"
+          API_IMAGE="${ECR_REGISTRY}/${API_ECR_REPOSITORY}:${API_IMAGE_TAG}"
+
+          echo "ui_image=${UI_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "api_image=${API_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify UI Image Exists
+        run: |
+          aws ecr describe-images \
+            --region "${AWS_REGION}" \
+            --repository-name "${UI_ECR_REPOSITORY}" \
+            --image-ids imageTag="${UI_IMAGE_TAG}"
+
+      - name: Verify API Image Exists
+        run: |
+          aws ecr describe-images \
+            --region "${AWS_REGION}" \
+            --repository-name "${API_ECR_REPOSITORY}" \
+            --image-ids imageTag="${API_IMAGE_TAG}"
+
+      - name: Pull UI Image
+        run: |
+          docker pull "${{ steps.image.outputs.ui_image }}"
+
+      - name: Pull API Image
+        run: |
+          docker pull "${{ steps.image.outputs.api_image }}"
+
+      - name: Scan UI Image
+        uses: ./.github/actions/trivy-image-scan
+        with:
+          image: ${{ steps.image.outputs.ui_image }}
+          report-dir: reports/UI
+          trivy-image: ${{ env.TRIVY_IMAGE }}
+          critical-threshold: ${{ env.CRITICAL_THRESHOLD }}
+          high-threshold: ${{ env.HIGH_THRESHOLD }}
+          low-threshold: ${{ env.LOW_THRESHOLD }}
+
+      - name: Scan API Image
+        uses: ./.github/actions/trivy-image-scan
+        with:
+          image: ${{ steps.image.outputs.api_image }}
+          report-dir: reports/API
+          trivy-image: ${{ env.TRIVY_IMAGE }}
+          critical-threshold: ${{ env.CRITICAL_THRESHOLD }}
+          high-threshold: ${{ env.HIGH_THRESHOLD }}
+          low-threshold: ${{ env.LOW_THRESHOLD }}
+
+      - name: Report Summary
+        if: always()
+        run: |
+          echo "Generated Reports:"
+          find reports -type f | sort
+
+      - name: Upload Trivy Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ github.run_number }}
+          path: reports/
+          retention-days: 30
+          if-no-files-found: error
